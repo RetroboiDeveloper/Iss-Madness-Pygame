@@ -1,0 +1,212 @@
+import pygame
+import math
+import random
+import numpy as np
+import sys
+
+# Initialize Pygame and Audio
+pygame.init()
+try:
+    pygame.mixer.init(frequency=22050, size=-16, channels=2)
+except:
+    print("Audio device not found, continuing without sound.")
+
+# --- SETTINGS & CONSTANTS ---
+WIDTH, HEIGHT = 800, 600 
+PURPLE, BLUE, ORANGE, RED, WHITE, BLACK, GREEN = (180, 0, 255), (0, 200, 255), (255, 165, 0), (255, 0, 0), (255, 255, 255), (0,0,0), (0, 255, 0)
+
+# --- NUMPY AUDIO GENERATOR ---
+def generate_beep(frequency=440, duration=0.1):
+    try:
+        sample_rate = 22050
+        n_samples = int(sample_rate * duration)
+        t = np.linspace(0, duration, n_samples, False)
+        tone = np.sin(frequency * t * 2 * np.pi)
+        audio = (tone * (2**15 - 1)).astype(np.int16)
+        stereo_audio = np.column_stack((audio, audio))
+        return pygame.sndarray.make_sound(stereo_audio)
+    except:
+        return None
+
+beep_sound = generate_beep()
+
+# --- DIFFICULTY CONFIG ---
+MODES = {
+    1: {"name": "EASY", "dmg": 1, "cool": 15, "goal": 50},
+    2: {"name": "NORMAL", "dmg": 20, "cool": 5, "goal": 250},
+    3: {"name": "INSANE", "dmg": 100, "cool": 0, "goal": 1000}
+}
+DIFF = 2 
+
+# --- ASSETS ---
+def create_shotgun_tex(is_alien=False):
+    s = 400
+    surf = pygame.Surface((s, s), pygame.SRCALPHA)
+    if not is_alien:
+        pygame.draw.rect(surf, (40, 40, 40), (s//3, 0, s//6, s))
+        pygame.draw.rect(surf, (100, 50, 20), (s//4, s//2, s//2, s//2), border_radius=20)
+    else:
+        pygame.draw.rect(surf, (60, 20, 100), (s//3, 0, s//5, s)) 
+        pygame.draw.rect(surf, PURPLE, (s//3 + 10, 20, s//5 - 20, s)) 
+        pygame.draw.rect(surf, (30, 30, 30), (s//4, s//2, s//2, s//2), border_radius=20)
+    return surf
+
+def create_alien_sprite():
+    surf = pygame.Surface((200, 250), pygame.SRCALPHA).convert_alpha()
+    pygame.draw.ellipse(surf, (20, 80, 20), (70, 20, 60, 80))
+    pygame.draw.rect(surf, (30, 90, 30), (85, 100, 30, 60))
+    pygame.draw.line(surf, (20, 80, 20), (85, 110), (40, 150), 6)
+    pygame.draw.line(surf, (20, 80, 20), (115, 110), (160, 150), 6)
+    pygame.draw.line(surf, (20, 80, 20), (90, 160), (70, 220), 6)
+    pygame.draw.line(surf, (20, 80, 20), (110, 160), (130, 220), 6)
+    pygame.draw.rect(surf, (70, 70, 70), (140, 130, 40, 15))
+    pygame.draw.circle(surf, PURPLE, (180, 137), 8)
+    pygame.draw.circle(surf, RED, (85, 50), 4)
+    pygame.draw.circle(surf, RED, (115, 50), 4)
+    return surf
+
+screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.RESIZABLE)
+pygame.display.set_caption("ISS Madness")
+alien_img = create_alien_sprite()
+shotgun_img = create_shotgun_tex(False)
+alien_gun_img = create_shotgun_tex(True)
+font_ui = pygame.font.SysFont("Impact", 25)
+
+def reset_game():
+    global player_x, player_y, player_angle, player_health, kills, is_dead, game_won
+    global aliens, bullets, recoil, death_blasts, dropped_items
+    global current_weapon, stamina, sprint_delay
+    player_x, player_y, player_angle = 3.5, 3.5, 0.0
+    player_health, kills, recoil = 100, 0, 0
+    is_dead, game_won = False, False
+    current_weapon, stamina, sprint_delay = 0, 300, 0 
+    death_blasts, bullets, dropped_items = [], [], []
+    aliens = [{"pos": [8.5, 3.5], "reload": 0}, {"pos": [5.5, 2.2], "reload": 0}]
+    pygame.mouse.set_visible(False)
+    pygame.event.set_grab(True)
+
+reset_game()
+jumpscare_timer = 0
+clock = pygame.time.Clock()
+
+# --- MAIN LOOP ---
+running = True
+while running:
+    W, H = screen.get_size()
+    screen.fill((5, 5, 15))
+    keys = pygame.key.get_pressed()
+    
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            running = False
+        
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                running = False
+            
+            if not is_dead and not game_won:
+                if event.key == pygame.K_1: DIFF = 1
+                if event.key == pygame.K_2: DIFF = 2
+                if event.key == pygame.K_3: DIFF = 3
+                if current_weapon == 0 and event.key in [pygame.K_RETURN, pygame.K_KP_ENTER]:
+                    recoil = 45
+                    for a in aliens[:]:
+                        if math.dist([player_x, player_y], a["pos"]) < 7:
+                            kills += 1; death_blasts.append({"pos": list(a["pos"]), "timer": 1})
+                            if random.randint(1, 1000) == 1: 
+                                dropped_items.append({"pos": list(a["pos"])})
+                            aliens.remove(a); aliens.append({"pos":[random.uniform(1.5,10), random.uniform(1.5,4.5)], "reload": 0})
+                            break
+                    if kills >= MODES[DIFF]["goal"]: game_won = True
+
+        if is_dead and event.type == pygame.MOUSEBUTTONDOWN:
+            mx, my = pygame.mouse.get_pos()
+            if W//2-100 < mx < W//2+100 and H//2+50 < my < H//2+110: reset_game()
+
+    if is_dead:
+        pygame.mouse.set_visible(True); pygame.event.set_grab(False)
+        screen.blit(font_ui.render("YOU DIED", True, RED), (W//2-50, H//2-100))
+        pygame.draw.rect(screen, WHITE, (W//2-100, H//2+50, 200, 60))
+        screen.blit(font_ui.render("RESPAWN", True, BLACK), (W//2-45, H//2+65))
+    elif game_won:
+        screen.blit(font_ui.render("Mission Accomplished. I'm leaving.", True, GREEN), (10, H//2))
+    else:
+        # Gun Logic
+        if current_weapon == 1 and (keys[pygame.K_RETURN] or keys[pygame.K_KP_ENTER]):
+            recoil = 15; ks = 0
+            for a in aliens[:]:
+                if math.dist([player_x, player_y], a["pos"]) < 8 and ks < 2:
+                    kills += 1; death_blasts.append({"pos": list(a["pos"]), "timer": 1}) 
+                    aliens.remove(a); aliens.append({"pos":[random.uniform(1.5,10), random.uniform(1.5,4.5)], "reload": 0}); ks += 1
+            if kills >= MODES[DIFF]["goal"]: game_won = True
+
+        # Sprint/Movement
+        speed = 0.16 if (keys[pygame.K_LSHIFT] and stamina > 0 and sprint_delay == 0) else 0.08
+        if speed == 0.16: stamina -= 1
+        if stamina <= 0: sprint_delay = 1200 
+        if sprint_delay > 0: 
+            sprint_delay -= 1
+            if sprint_delay == 0: stamina = 300
+        elif stamina < 300: stamina += 0.5
+
+        m_dx, _ = pygame.mouse.get_rel()
+        player_angle += m_dx * 0.003
+        if keys[pygame.K_w]: player_x += math.cos(player_angle)*speed; player_y += math.sin(player_angle)*speed
+        if keys[pygame.K_s]: player_x -= math.cos(player_angle)*speed; player_y -= math.sin(player_angle)*speed
+        
+        for item in dropped_items[:]:
+            if math.dist([player_x, player_y], item["pos"]) < 0.8: 
+                current_weapon = 1; dropped_items.remove(item)
+
+        # Draw World
+        pygame.draw.rect(screen, (25, 25, 25), (0, H//2, W, H//2))
+        for i in range(0, W, 25): pygame.draw.rect(screen, (35, 35, 55), (i, H//2-30, 10, 60))
+
+        # Blasts/Items
+        for db in death_blasts[:]:
+            dx, dy = db["pos"][0]-player_x, db["pos"][1]-player_y
+            ang = (math.atan2(dy, dx)-player_angle+math.pi)%(2*math.pi)-math.pi
+            if abs(ang) < 1.0: pygame.draw.circle(screen, RED, (int((ang/1.2+0.5)*W), H//2), 150)
+            db["timer"] -= 1
+            if db["timer"] <= 0: death_blasts.remove(db)
+
+        # Aliens AI
+        for a in aliens:
+            d = math.dist([player_x, player_y], a["pos"])
+            if d < 0.5: jumpscare_timer = 10
+            if a["reload"] <= 0:
+                bullets.append([a["pos"][0], a["pos"][1], (player_x-a["pos"][0])/d*0.15, (player_y-a["pos"][1])/d*0.15])
+                if beep_sound: beep_sound.play()
+                a["reload"] = MODES[DIFF]["cool"] * 60
+            a["reload"] -= 1
+            dx, dy = a["pos"][0]-player_x, a["pos"][1]-player_y
+            ang = (math.atan2(dy, dx)-player_angle+math.pi)%(2*math.pi)-math.pi
+            if abs(ang) < 1.0:
+                sz = int(H/max(d, 0.1))
+                screen.blit(pygame.transform.scale(alien_img, (sz, sz)), ((ang/1.2+0.5)*W-sz//2, H//2-sz//2))
+
+        for b in bullets[:]:
+            b[0]+=b[2]; b[1]+=b[3]
+            if math.dist([player_x, player_y], [b[0], b[1]]) < 0.3: player_health -= MODES[DIFF]["dmg"]; bullets.remove(b)
+
+        # UI/HUD
+        pygame.draw.line(screen, GREEN, (W//2-10, H//2), (W//2+10, H//2), 1)
+        pygame.draw.line(screen, GREEN, (W//2, H//2-10), (W//2, H//2+10), 1)
+        gs = int(H*0.7)
+        if recoil > 0: recoil -= 5
+        active_gun = alien_gun_img if current_weapon == 1 else shotgun_img
+        screen.blit(pygame.transform.scale(active_gun, (gs, gs)), (W//2-gs//2, H-gs+50-recoil))
+        pygame.draw.rect(screen, RED, (20, 20, max(0, player_health*2), 20))
+        pygame.draw.rect(screen, BLUE if sprint_delay == 0 else ORANGE, (20, 45, max(0, stamina/1.5), 10))
+        screen.blit(font_ui.render(f"KILLS: {kills}/{MODES[DIFF]['goal']}", True, WHITE), (20, 60))
+        
+        if jumpscare_timer > 0: screen.blit(pygame.transform.scale(alien_img, (W, H)), (0,0)); jumpscare_timer -= 1
+        if player_health <= 0: is_dead = True
+
+    pygame.display.flip()
+    clock.tick(60)
+
+# Clean Exit for Thonny
+pygame.event.set_grab(False)
+pygame.quit()
+sys.exit()
